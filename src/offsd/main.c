@@ -1378,6 +1378,15 @@ static int _startup(offsd_server_t* server, offsd_args_t* args,
   ATOMIC_STORE(&server->node.draining, 0);
   server->node.start_time_ms = server->start_time_ms;
 
+  /* Health context network wiring (Phase 5 follow-up): the churn metrics
+     block and node identity ride the network actor's metric round-trip; the
+     test fixture wires ctx.topology_metrics by hand, production never did,
+     so /health on a real daemon never rendered the churn block. */
+  server->health_ctx.topology_metrics =
+      server->network->topology_metrics;
+  server->health_ctx.node_id =
+      &server->network->authority->local_id;
+
   /* Route registration (HTTP only if enabled) */
   if (server->http_server != NULL) {
     /* Install soft-auth middleware that sets is_authenticated=1 on valid
