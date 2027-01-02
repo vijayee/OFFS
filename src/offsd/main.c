@@ -316,6 +316,10 @@ typedef struct {
   uint32_t    eabf_base_ttl_ms;  // 0 = compiled default
   uint32_t    respiration_tau_min_ms;  // 0 = compiled default
   uint32_t    respiration_tau_max_ms;  // 0 = compiled default
+  /* Background-work budget knobs (Phase 5, liboffs 1a45907): 0 = compiled
+     default; restart-to-apply like the other restart knobs. */
+  uint32_t    rank_incoming_fib_cap;           // 0 = compiled default (32)
+  uint32_t    bg_outbound_per_peer_per_sec;    // 0 = compiled default (100)
   unsigned    unix_socket_mode;  // 0 = default 0666; octal, validated [0, 0777]
   const char* api_key;
   char*       bootstrap_peers;  // CSV of "host:port" network entry points
@@ -328,10 +332,10 @@ typedef struct {
   const char* wt_key_path;
   uint8_t     allow_secure;
   /* Peer rate-limit overrides from network["rate-limits"] — indexed by
-     config.h CONFIG_RATE_TYPE_COUNT order (0 find-block .. 4 ping); 0 = compiled
-     default. */
-  float       rate_limit_rates[5];
-  float       rate_limit_bursts[5];
+     config.h CONFIG_RATE_TYPE_COUNT order (0 find-block .. 7 ping-block);
+     0 = compiled default. */
+  float       rate_limit_rates[CONFIG_RATE_TYPE_COUNT];
+  float       rate_limit_bursts[CONFIG_RATE_TYPE_COUNT];
 } offsd_args_t;
 
 /*━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -495,6 +499,27 @@ static int _parse_config_file(const char* path, offsd_args_t* args) {
               args->respiration_tau_min_ms, args->respiration_tau_max_ms);
       cJSON_Delete(root);
       return -1;
+    }
+    cJSON* fib_cap = cJSON_GetObjectItem(network, "rank-incoming-fib-cap");
+    if (cJSON_IsNumber(fib_cap) && args->rank_incoming_fib_cap == 0) {
+      args->rank_incoming_fib_cap = (uint32_t)fib_cap->valuedouble;
+    }
+    cJSON* bg_pace = cJSON_GetObjectItem(network, "bg-outbound-per-peer-per-sec");
+    if (cJSON_IsNumber(bg_pace) && args->bg_outbound_per_peer_per_sec == 0) {
+      args->bg_outbound_per_peer_per_sec = (uint32_t)bg_pace->valuedouble;
+    }
+    if (args->rank_incoming_fib_cap == 1) {
+      /* 1 would zero the promotion signal entirely — allowed but almost
+         certainly a config error; keep it legal (>= 1) and warn. */
+      fprintf(stderr,
+              "warn: network[rank-incoming-fib-cap]=1 — incoming rank "
+              "contributions are fully suppressed\n");
+    }
+    if (args->bg_outbound_per_peer_per_sec == 1) {
+      fprintf(stderr,
+              "warn: network[bg-outbound-per-peer-per-sec]=1 — background "
+              "requests are nearly fully paced off; foreground traffic is "
+              "unaffected\n");
     }
     cJSON* rate_limits = cJSON_GetObjectItem(network, "rate-limits");
     if (rate_limits != NULL) {
@@ -1037,6 +1062,15 @@ static int _startup(offsd_server_t* server, offsd_args_t* args,
   }
   if (args->respiration_tau_max_ms > 0) {
     server->config.respiration_tau_max_ms = args->respiration_tau_max_ms;
+  }
+  /* Background-work budget knobs (0 keeps compiled defaults;
+     restart-to-apply). */
+  if (args->rank_incoming_fib_cap > 0) {
+    server->config.rank_incoming_fib_cap = args->rank_incoming_fib_cap;
+  }
+  if (args->bg_outbound_per_peer_per_sec > 0) {
+    server->config.bg_outbound_per_peer_per_sec =
+        args->bg_outbound_per_peer_per_sec;
   }
   /* Peer rate-limit overrides from network[rate-limits] (0 keeps compiled
      defaults); hot-changeable at runtime via the config API surface. */
